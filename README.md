@@ -4,17 +4,30 @@ A Blender add-on that lets MIDI, OSC and the Blemote Android app control Blender
 Originally by JPfeP (http://www.jpfep.net/pages/addroutes/); this fork updates it for
 Blender 5.1+ / Python 3.13 and packages it as a Blender extension.
 
+## Quick start guide
+**[AddRoutes Quick Start (PDF)](docs/AddRoutes_Quick_Start.pdf)**: installing, connecting a
+controller, making routes, extra targets and troubleshooting, in two pages.
+
 ## Install
 1. Download the release zip (or build it, below).
-2. Blender: Edit > Preferences > Get Extensions > arrow menu > **Install from Disk...**
-3. Restart Blender, then pick your controller in the sidebar: **AddR Config > System In**.
+2. Remove any older AddRoutes add-on first (Preferences > Add-ons); two copies conflict.
+3. Blender: Edit > Preferences > Get Extensions > arrow menu > **Install from Disk...**, then restart Blender.
+4. In the 3D Viewport sidebar (N): **AddR Config > System In** = your controller, then **Save Preferences**.
 
-Remove any older AddRoutes add-on first; two copies conflict.
+## First route
+1. **Routes** tab > **Add route**, set it to **Receive**.
+2. **1. Signal**: click **Learn from MIDI controller** and move a knob.
+3. **2. Targets**: click the eyedropper on **#1**, right-click any value in Blender > **Use as target #1**.
+   For modifiers / Geometry Nodes inputs use the modifier icon next to Property path.
+   **Add target #2**, #3... to drive more properties from the same knob.
+4. **3. Values**: rescale mode **Wrap**; set **Low/High** for each numbered target.
 
 ## Build the zip yourself
 Zip the contents of this repository (not the folder itself), without `.git`:
 
     git archive --format=zip -o AddRoutes-windows-x64.zip HEAD
+
+(`docs/` is left out of the zip by `.gitattributes`.)
 
 The manifest targets `windows-x64`: `wheels/` holds the Windows Python 3.13 wheels
 (mido, oscpy, ifaddr, supriya-midi, packaging, typing_extensions) and `win_dlls/` holds
