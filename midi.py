@@ -41,6 +41,7 @@ from . import g_vars
 
 from .data import generate_dict
 from .data import yield_all_routes
+from .data import split_data_path
 from .load_save import build_idx
 
 MIDI_sent_values = [0 for i in range(1000)]
@@ -91,7 +92,7 @@ def get_ctx_scene():
 
 
 def actua_timer():
-    prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+    prefs = g_vars.get_prefs()
     scn = bpy.data.window_managers[0].windows[0].scene
 
     if g_vars.midiin is not None and scn is not None:
@@ -100,6 +101,8 @@ def actua_timer():
             msg = g_vars.midiin.get_message()
             if msg:
                 arr = decode(scn, msg[0])
+                if g_vars.midi_learn is not None and arr != 'pass' and apply_midi_learn(arr):
+                    continue
                 # trick to prevent Struct RNA of type Scene has been removed
                 actualise(scn, arr)
 
@@ -119,6 +122,89 @@ def actua_timer():
         g_vars.blemote_midi_fb = []
 
     return prefs.refresh/1000
+
+
+
+# ---------------------------------------------------------------------------
+# MIDI learn: the next incoming MIDI message fills in channel / type / number of a route
+# ---------------------------------------------------------------------------
+MIDI_LEARN_TIMEOUT = 30  # seconds
+
+
+def _redraw_all():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            area.tag_redraw()
+
+
+def cancel_midi_learn():
+    g_vars.midi_learn = None
+    try:
+        _redraw_all()
+    except Exception:
+        pass
+
+
+def _cont_type_index(ident):
+    """Index in Cont_types. 'key_on'/'key_off' exist twice: we want the 'velocity of a
+    given note' entry (the one carrying an option), so a pad/button maps to its own note."""
+    wanted = None
+    for idx, entry in enumerate(g_vars.Cont_types):
+        if entry[0] == ident:
+            if wanted is None:
+                wanted = idx
+            if ident in ('key_on', 'key_off') and entry[2] == 'f_opt':
+                return idx
+    return wanted
+
+
+def apply_midi_learn(msg):
+    """Called with each decoded message ((channel, type, p1, p2)). Returns True if consumed."""
+    learn_state = g_vars.midi_learn
+    if learn_state is None:
+        return False
+    if time.time() - learn_state[2] > MIDI_LEARN_TIMEOUT:
+        cancel_midi_learn()
+        return False
+    if not isinstance(msg, tuple) or len(msg) < 3:
+        return False
+
+    chan, ident, number = msg[0], msg[1], msg[2]
+    idx = _cont_type_index(ident)
+    if idx is None:
+        return False
+
+    try:
+        item = g_vars.get_item(learn_state[0], learn_state[1])
+    except Exception:
+        cancel_midi_learn()
+        return False
+
+    item.engine = 'MIDI'
+    if item.mode in ('Off', 'Send'):
+        item.mode = 'Receive'
+
+    # Choose the enum entry by index (stored value) because two entries share the 'key_on' name
+    try:
+        item['cont_type'] = idx
+    except Exception:
+        item.cont_type = ident
+
+    entry = g_vars.Cont_types[idx]
+    item.channel = chan
+    if entry[2] == 'f_forced' or (entry[2] == 'f_opt'):
+        item.filter = True
+        item.controller = max(0, min(int(number), 16384))   # triggers the route rebuild
+    else:
+        item.filter = False
+
+    from .data import generate_dict
+    generate_dict(None, bpy.context)
+
+    g_vars.midi_learn = None
+    print("AddRoutes: learned channel %s, %s, number %s" % (chan, ident, number))
+    _redraw_all()
+    return True
 
 
 # This for applying the scale given by the user for each key
@@ -168,7 +254,13 @@ def set_props(item, bl_item, val):
         ref = item['ref']
         prop = item['prop']
 
-    if bl_item.is_array:
+    hsv_mode = bl_item.eval_mode in ('hsv_h', 'hsv_s', 'hsv_v') and bl_item.is_array
+    if hsv_mode:
+        # One route drives the whole colour (H, S or V) of a colour property
+        from .data import apply_hsv
+        result2 = apply_hsv(getattr(ref, prop), bl_item.eval_mode, result)
+        setattr(ref, prop, result2)
+    elif bl_item.is_array:
         current = getattr(ref, prop)[bl_item.array]
         result2 = post_func(current, result, bl_item)
         getattr(ref, prop)[bl_item.array] = result2
@@ -179,13 +271,81 @@ def set_props(item, bl_item, val):
 
     # insert keyframe
     if bl_item.record and (bpy.data.screens[0].is_animation_playing or midifile_conv):
-        if bl_item.is_array:
+        if bl_item.is_array and not hsv_mode:
             index = bl_item.array
             ref.keyframe_insert(data_path=prop, index=index, **item['ks_params'], **mf_frame)
         else:
             ref.keyframe_insert(data_path=prop, **item['ks_params'], **mf_frame)
 
     return result2
+
+
+def _split_path(path):
+    """'lv.hue' -> ('lv', 'hue', False); '["x"]' -> ('', 'x', True); 'location' -> ('', 'location', False)."""
+    path = path.strip()
+    if path.endswith('"]') or path.endswith("']"):
+        q = path[-2]
+        start = path.rfind('[' + q)
+        return path[:start].rstrip('.'), path[start + 2:-2], True
+    if '.' in path:
+        owner, key = path.rsplit('.', 1)
+        return owner, key, False
+    return '', path, False
+
+
+def _cast_like(current, value):
+    if isinstance(current, bool):
+        return value >= 0.5
+    if isinstance(current, int):
+        return int(round(value))
+    return float(value)
+
+
+def apply_extra_targets(bl_item, val, quant):
+    """Drive every extra target of a route from the same incoming value."""
+    targets = getattr(bl_item, 'extra_targets', None)
+    if not targets:
+        return
+    if getattr(bl_item, 'extra_ignore_zero', False) and val == 0:
+        return
+    lo, hi = bl_item.rescale_outside_low, bl_item.rescale_outside_high
+    if bl_item.rescale_mode == 'Cut' and (val < lo or val > hi):
+        return
+    if bl_item.rescale_mode in ('Cut', 'Wrap') and hi != lo:
+        t = (clamp(lo, val, hi) - lo) / (hi - lo)
+    else:
+        t = val / quant if quant else 0.0
+    t = clamp(0.0, t, 1.0)
+
+    for tg in targets:
+        if not tg.enabled or not tg.data_path:
+            continue
+        try:
+            idb = getattr(tg.id, tg.id_type)
+            owner_path, key, is_item = split_data_path(tg.data_path)
+            owner = idb.path_resolve(owner_path) if owner_path else idb
+            value = tg.low + t * (tg.high - tg.low)
+            if is_item:
+                current = owner[key]
+            else:
+                current = getattr(owner, key)
+            if tg.index >= 0:
+                current[tg.index] = _cast_like(current[tg.index], value)
+                if is_item:
+                    owner[key] = current
+            else:
+                value = _cast_like(current, value)
+                if is_item:
+                    owner[key] = value
+                else:
+                    setattr(owner, key, value)
+            if is_item and isinstance(owner, bpy.types.ID):
+                owner.update_tag()
+            if tg.alert:
+                tg.alert = False
+        except Exception:
+            if not tg.alert:
+                tg.alert = True
 
 
 def actualise(scn, msg):
@@ -212,6 +372,7 @@ def actualise(scn, msg):
                 if dico is not None:
                     val = msg[3]
                     result2 = set_props(dico, bl_item, val)
+                    apply_extra_targets(bl_item, val, dico['quant'])
             elif bl_item.filter is False:
                 dico = list(dico_arr.values())[0]
                 idx = 1
@@ -220,6 +381,7 @@ def actualise(scn, msg):
                     idx = 0
                 val = msg[2+idx]
                 result2 = set_props(dico, bl_item, val)
+                apply_extra_targets(bl_item, val, dico['quant'])
 
             if bpy.context.window_manager.addroutes_midi_debug is True:
                 if dico is not None:
@@ -251,16 +413,14 @@ def seq_do(scn, do):
 
             for area in screen.areas:
                 if area.type == 'VIEW_3D':
-                    override = {'window': window, 'screen': screen, 'area': area}
-                    if do == 'START':
-                        bpy.ops.screen.frame_jump(override, end=False)
-                        bpy.ops.screen.animation_play(override, sync=True)
-                    elif do == 'CONTINUE':
-                        pass
-                        bpy.ops.screen.animation_play(override, sync=True)
-                    elif do == 'STOP':
-                        pass
-                        bpy.ops.screen.animation_cancel(override, restore_frame=False)
+                    with bpy.context.temp_override(window=window, screen=screen, area=area):
+                        if do == 'START':
+                            bpy.ops.screen.frame_jump(end=False)
+                            bpy.ops.screen.animation_play(sync=True)
+                        elif do == 'CONTINUE':
+                            bpy.ops.screen.animation_play(sync=True)
+                        elif do == 'STOP':
+                            bpy.ops.screen.animation_cancel(restore_frame=False)
                     # else:
                     #     fc = bpy.data.scenes["Scene"].frame_current
                     #     diff = do - fc
@@ -580,6 +740,28 @@ class AddRoutes_Midi_Play(bpy.types.Operator):
         return {'FINISHED'}
 
 
+
+def fcurves_in_group(action, group_name):
+    """Yield the F-curves of group `group_name` in `action`.
+
+    Blender 5.0 removed the legacy Action API (action.groups / action.fcurves);
+    F-curves now live in channel bags inside layers -> strips of a slotted action.
+    """
+    # Blender 5.x (layered / slotted actions)
+    for layer in getattr(action, 'layers', ()):
+        for strip in layer.strips:
+            for channelbag in getattr(strip, 'channelbags', ()):
+                group = channelbag.groups.get(group_name)
+                if group is not None:
+                    yield from group.channels
+    # Blender < 5.0 (legacy action API)
+    groups = getattr(action, 'groups', None)
+    if groups is not None:
+        group = groups.get(group_name)
+        if group is not None:
+            yield from group.channels
+
+
 class AddRoutes_Midi_Env(bpy.types.Operator):
     '''Apply an envelope on fcurves'''
     bl_idname = "addroutes.midienv"
@@ -604,65 +786,67 @@ class AddRoutes_Midi_Env(bpy.types.Operator):
         RAMP_SUM = RAMP_UP + RAMP_DOWN
 
         for action in bpy.data.actions:
-            if hasattr(action, 'groups'):
-                if action.groups.get(GRP) is not None:
-                    fcurves = action.groups[GRP].channels
-                    for fcurve in fcurves:
-                        # getting a immutable array of points
-                        pts = []
-                        pts_new = []
-                        for pt in fcurve.keyframe_points:
-                            pts.append(list(pt.co))
+            fcurves = list(fcurves_in_group(action, GRP))
+            for fcurve in fcurves:
+                # getting a immutable array of points
+                pts = []
+                pts_new = []
+                for pt in fcurve.keyframe_points:
+                    pts.append(list(pt.co))
 
-                        # iterating over sections
-                        lenx = len(pts)
-                        for i in range(lenx - 1):
-                            if i > 0:
-                                h1 = pts[i - 1][1]
-                            h2 = pts[i + 1][1]
+                # need at least 2 keyframes to shape an envelope
+                if len(pts) < 2:
+                    continue
 
-                            # we only need to fill gaps for now
-                            if pts[i][1] == 0:
-                                diff = pts[i + 1][0] - pts[i][0]
+                # iterating over sections
+                lenx = len(pts)
+                for i in range(lenx - 1):
+                    if i > 0:
+                        h1 = pts[i - 1][1]
+                    h2 = pts[i + 1][1]
 
-                                # need to calculate intersection point if range is too narrow
-                                if diff < RAMP_SUM and pts[i][0] != 0:
-                                    # intersection of the 2 lines -> y = d + px
-                                    # line1 - Release : y = h1 - R_Dx
-                                    # line2 - Attack :  y = (h2 - diff * R_U) + R_Ux
-                                    # x = (d1 - d2) / (R_D + R_U)
-                                    R_D_RATE = h1 / RAMP_DOWN
-                                    R_U_RATE = h2 / RAMP_UP
-                                    d2 = h2 - diff * R_U_RATE
-                                    x = (h1 - d2) / (R_D_RATE + R_U_RATE)
-                                    y = h1 - R_D_RATE * x
-                                    pts_new.append((pts[i][0]+x, y))
+                    # we only need to fill gaps for now
+                    if pts[i][1] == 0:
+                        diff = pts[i + 1][0] - pts[i][0]
 
-                                else:
-                                    # the range is wide enough for 2 pts
-                                    if pts[i][0] != context.scene.mf_offset:
-                                        pts_new.append((pts[i][0] + RAMP_DOWN, 0))
-                                    pts_new.append((pts[i + 1][0] - RAMP_UP, 0))
+                        # need to calculate intersection point if range is too narrow
+                        if diff < RAMP_SUM and pts[i][0] != 0:
+                            # intersection of the 2 lines -> y = d + px
+                            # line1 - Release : y = h1 - R_Dx
+                            # line2 - Attack :  y = (h2 - diff * R_U) + R_Ux
+                            # x = (d1 - d2) / (R_D + R_U)
+                            R_D_RATE = h1 / RAMP_DOWN
+                            R_U_RATE = h2 / RAMP_UP
+                            d2 = h2 - diff * R_U_RATE
+                            x = (h1 - d2) / (R_D_RATE + R_U_RATE)
+                            y = h1 - R_D_RATE * x
+                            pts_new.append((pts[i][0]+x, y))
 
-                                # at any rate, we need to "reshape" the flip flop curve by moving original pt
-                                if pts[i][0] > context.scene.mf_offset:
-                                    fcurve.keyframe_points[i].co[1] = h1
+                        else:
+                            # the range is wide enough for 2 pts
+                            if pts[i][0] != context.scene.mf_offset:
+                                pts_new.append((pts[i][0] + RAMP_DOWN, 0))
+                            pts_new.append((pts[i + 1][0] - RAMP_UP, 0))
 
-                        # closing
-                        pts_new.append((pts[-1][0] + RAMP_DOWN, 0))
-                        fcurve.keyframe_points[-1].co[1] = pts[i][1]
+                        # at any rate, we need to "reshape" the flip flop curve by moving original pt
+                        if pts[i][0] > context.scene.mf_offset:
+                            fcurve.keyframe_points[i].co[1] = h1
 
-                        # starting
-                        pts_new.append((pts[0][0] - RAMP_UP, 0))
+                # closing
+                pts_new.append((pts[-1][0] + RAMP_DOWN, 0))
+                fcurve.keyframe_points[-1].co[1] = pts[i][1]
 
-                        # actually creating points
-                        for pt in pts_new:
-                            #print("inserting", pt)
-                            fcurve.keyframe_points.insert(pt[0], pt[1])
+                # starting
+                pts_new.append((pts[0][0] - RAMP_UP, 0))
 
-                        # change the interpolation mode
-                        for pt in fcurve.keyframe_points:
-                            pt.interpolation = 'LINEAR'
+                # actually creating points
+                for pt in pts_new:
+                    #print("inserting", pt)
+                    fcurve.keyframe_points.insert(pt[0], pt[1])
+
+                # change the interpolation mode
+                for pt in fcurve.keyframe_points:
+                    pt.interpolation = 'LINEAR'
 
         self.report({'INFO'}, "Post processing done")
         return {'FINISHED'}

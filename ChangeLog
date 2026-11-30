@@ -164,3 +164,65 @@ v0.2
 
 v0.1
     -initial release
+
+v0.33 (patch for Blender 5.x / Python 3.13)
+    -Replace distutils (removed in Python 3.12)
+    -Context overrides now use bpy.context.temp_override
+    -Remove INSERTKEY_XYZ_TO_RGB keyframe option (gone from Blender)
+    -Dict-style property access fixed for Blender 5.0+
+    -Envelope tool works with slotted actions (Blender 5.0+)
+    -Add-on no longer hardcodes its own name
+    -MIDI backend: python-rtmidi, falling back to supriya-midi (Python 3.13 wheels)
+    -Bundled libs/ (Windows, Python 3.13): mido, oscpy, ifaddr, packaging, supriya-midi
+
+v0.37 (UI cleanup)
+    -Route panel reorganised: Mode/Rec first, then 1.Target, 2.Signal, 3.Processing
+    -Collapsed routes show "name (engine mode)" and a warning icon when a route has a problem
+    -Clearer labels (message type, controller/note number, property path, index hint)
+    -Removed the non-functional "XYZ to RGB" keyframe checkbox
+    -Empty-state hint in Project Routes; clearer MIDI debug label
+    -Removed dead commented-out UI code
+
+v0.38
+    -MIDI Learn: "Learn from MIDI controller" button on MIDI routes. Move a knob/press a pad
+     and the route takes its channel, message type and number. Click again to cancel (auto-cancels after 30 s)
+
+v0.39
+    -New Actualization modes for colour properties (MIDI routes): Color: Hue / Saturation / Brightness.
+     One route sets the whole colour (e.g. light colour) from a knob; choosing the mode sets Blender range 0..1
+
+v0.40
+    -Index field: short label with the X/Y/Z hint on its own line (long label squeezed the number field)
+
+v0.41
+    -Right-click "Create a realtime route" on shader node values (material/world/light): finds the
+     real owner of the node tree and no longer reports a false "Error !" after creating the route
+
+v0.42
+    -Packaged as a Blender extension (blender_manifest.toml); bundled libraries now come from
+     wheels (mido, oscpy, ifaddr, supriya-midi, packaging, typing_extensions) instead of libs/ on sys.path
+    -Rename button (pencil) in every route's title bar; suggests a name from the route's target
+    -Tools > "Auto-name Routes": names unnamed routes after what they control (e.g. "Triangle_2a lv.hue")
+    -Extra targets: one route drives several properties at once, each with its own Low/High
+     (MIDI receive). Optional "Ignore release" so a button can set a look and keep it
+    -Category export no longer fails on Blender 5.x (skips methods and non-JSON values)
+v0.43.1
+    -Windows: ship supriya-midi's C++ runtime DLL (win_dlls/) because Blender's extension installer
+     skips the wheel's supriya_midi.libs folder ("DLL load failed while importing rtmidi_ext")
+v0.44.0
+    -Route layout: blue (pressed) title bar while a route is open; numbered, collapsible sections
+     1 Targets, 2 Signal, 3 Values, 4 Processing
+    -Targets #1 (main) .. #n (extra) and Values #1 .. #n share numbers; numbered boxes are indented
+    -Multi routing moved to the top of Targets
+v0.45.0
+    -Route titles and sections are native collapsible panels (bold header strip, theme colour);
+     no more pressed-button title
+    -Colour tag per route (20 colours) shown in the title
+    -Target learn: eyedropper on targets #1..#n, then right-click any value > "Use as target #n"
+v0.46.0
+    -Main targets accept custom-property paths (["hue"], modifiers["GN"]["Socket_2"]); anything the
+     eyedropper / right-click picks now works as a route target
+    -Modifier picker (modifier icon next to Property path): choose a modifier and one of its settings,
+     geometry nodes inputs included, and the path is written for you
+v0.46.1
+    -Section order: 1 Signal, 2 Targets, 3 Values, 4 Processing; numbered boxes indented 10%

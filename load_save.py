@@ -4,7 +4,16 @@ import bpy
 from bpy.app.handlers import persistent
 from bpy.utils import register_class, unregister_class
 
-from distutils.util import strtobool
+
+
+def strtobool(val):
+    """Replacement for distutils.util.strtobool (distutils was removed in Python 3.12)."""
+    val = str(val).strip().lower()
+    if val in ('y', 'yes', 't', 'true', 'on', '1'):
+        return 1
+    if val in ('n', 'no', 'f', 'false', 'off', '0', ''):
+        return 0
+    raise ValueError("invalid truth value %r" % (val,))
 
 from . import g_vars
 from .data import yield_all_routes
@@ -24,9 +33,7 @@ def save_settings(self, context):
                 text_settings = text
 
         if text_settings is None:
-            bpy.ops.text.new()
-            text_settings = bpy.data.texts[-1]
-            text_settings.name = '.addroutes_settings'
+            text_settings = bpy.data.texts.new('.addroutes_settings')
 
         props = (
             # MIDI
@@ -163,7 +170,7 @@ def addroutes_restore_handler(scene):
     #bpy.ops.addroutes.refresh_devices()
 
     bcw = bpy.context.window_manager
-    prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+    prefs = g_vars.get_prefs()
 
     # bcw.addroutes_midi_in_enum = bcw.addroutes_midi_in_device
     # bcw.addroutes_midi_out_enum = bcw.addroutes_midi_out_device

@@ -1,0 +1,30 @@
+schema_version = "1.0.0"
+
+id = "addroutes"
+version = "0.46.1"
+name = "AddRoutes"
+tagline = "Realtime MIDI, OSC and Blemote control of Blender"
+maintainer = "JPfeP (patched for Blender 5.3)"
+type = "add-on"
+website = "http://www.jpfep.net/pages/addons/addroutes/"
+
+tags = ["System", "Animation"]
+
+blender_version_min = "5.1.0"
+
+license = ["SPDX:GPL-2.0-or-later"]
+
+platforms = ["windows-x64"]
+
+wheels = [
+  "./wheels/ifaddr-0.2.0-py3-none-any.whl",
+  "./wheels/mido-1.3.3-py3-none-any.whl",
+  "./wheels/oscpy-0.6.0-py2.py3-none-any.whl",
+  "./wheels/packaging-26.4-py3-none-any.whl",
+  "./wheels/supriya_midi-26.10b4-cp313-cp313-win_amd64.whl",
+  "./wheels/typing_extensions-4.16.0-py3-none-any.whl",
+]
+
+[permissions]
+network = "Send and receive OSC and Blemote messages"
+files = "Import and export route categories, MIDI files and cue lists"
