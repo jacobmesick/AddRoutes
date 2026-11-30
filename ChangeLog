@@ -226,3 +226,7 @@ v0.46.0
      geometry nodes inputs included, and the path is written for you
 v0.46.1
     -Section order: 1 Signal, 2 Targets, 3 Values, 4 Processing; numbered boxes indented 10%
+v0.47.0
+    -macOS support: supriya-midi wheels for Apple Silicon (arm64) and Intel (x64); one source tree,
+     per-platform zips with `blender --command extension build --split-platforms`
+    -Manifest [build] excludes docs/ and git files; quick start guide covers Windows and Mac
