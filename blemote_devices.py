@@ -48,7 +48,7 @@ def redraw_hack():
 
 def retry_server():
     global blem_server, bl_ok
-    pref = bpy.context.preferences.addons['AddRoutes'].preferences
+    pref = g_vars.get_prefs()
     bcw = bpy.context.window_manager
     ip = pref.blemote_udp_in
     port = pref.blemote_port_in
@@ -78,7 +78,7 @@ def retry_server():
 
 def blemote_poll():
     global auto_port_out, auto_udp_out, stored, upd_cnt, blem_cnt
-    pref = bpy.context.preferences.addons['AddRoutes'].preferences
+    pref = g_vars.get_prefs()
     if pref.blemote_autoconf:
         udp_out = auto_udp_out
         port_out = auto_port_out
@@ -173,6 +173,7 @@ def Blemote_callback(*args):
         blem_cnt = args[2]
 
     elif addr == '/Sequencer':
+        override = {}
         for window in bpy.data.window_managers[0].windows:
             screen = window.screen
 
@@ -180,26 +181,27 @@ def Blemote_callback(*args):
                 if area.type == 'DOPESHEET_EDITOR':
                     override = {'window': window, 'screen': screen, 'area': area}
 
-        if args[1] == 'Play':
-            bpy.ops.screen.animation_play(override, sync=True)
+        with bpy.context.temp_override(**override):
+            if args[1] == 'Play':
+                bpy.ops.screen.animation_play(sync=True)
 
-        elif args[1] == 'Backward':
-            bpy.ops.screen.animation_play(override, reverse= True, sync=True)
+            elif args[1] == 'Backward':
+                bpy.ops.screen.animation_play(reverse=True, sync=True)
 
-        elif args[1] == 'Start':
-            bpy.ops.screen.frame_jump(override, end=False)
-        elif args[1] == 'End':
-            bpy.ops.screen.frame_jump(override, end=True)
+            elif args[1] == 'Start':
+                bpy.ops.screen.frame_jump(end=False)
+            elif args[1] == 'End':
+                bpy.ops.screen.frame_jump(end=True)
 
-        elif args[1] == 'KF+':
-            bpy.ops.screen.keyframe_jump(override, next=True)
-        elif args[1] == 'KF-':
-            bpy.ops.screen.keyframe_jump(override, next=False)
+            elif args[1] == 'KF+':
+                bpy.ops.screen.keyframe_jump(next=True)
+            elif args[1] == 'KF-':
+                bpy.ops.screen.keyframe_jump(next=False)
 
-        elif args[1] == 'Marker+':
-            bpy.ops.screen.marker_jump(override, next=True)
-        elif args[1] == 'Marker-':
-            bpy.ops.screen.marker_jump(override, next=False)
+            elif args[1] == 'Marker+':
+                bpy.ops.screen.marker_jump(next=True)
+            elif args[1] == 'Marker-':
+                bpy.ops.screen.marker_jump(next=False)
 
 
 

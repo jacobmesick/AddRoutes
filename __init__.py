@@ -19,29 +19,14 @@
 # ##### END GPL LICENSE BLOCK #####
 
 
-bl_info = {
-    "name": "AddRoutes",
-    "author": "JPfeP",
-    "version": (0, 32),
-    "blender": (2, 80, 0),
-    "location": "",
-    "description": "Realtime interactions with Blender (MIDI, OSC, smartphone App)",
-    "warning": "Better, but still a W.I.P",
-    "wiki_url": "http://www.jpfep.net/pages/addons/addroutes/",
-    "tracker_url": "",
-    "category": "System"}
+# AddRoutes ships as a Blender extension: name/version/author live in
+# blender_manifest.toml, and mido / oscpy / ifaddr / supriya-midi come from
+# the wheels listed there instead of a libs/ folder on sys.path.
 
-
-import sys
-import os
-script_file = os.path.realpath(__file__)
-directory = os.path.dirname(script_file)
-
-if directory not in sys.path:
-   sys.path.append(directory)
 
 if "bpy" in locals():
     import importlib
+    importlib.reload(midi_backend)
     importlib.reload(data)
     importlib.reload(load_save)
     importlib.reload(ui)
@@ -53,6 +38,7 @@ if "bpy" in locals():
     importlib.reload(blemote_devices)
 
 else:
+    from . import midi_backend
     from . import data
     from . import load_save
     from . import ui
@@ -225,6 +211,12 @@ class AddR_Items_PG(bpy.types.PropertyGroup):
 
     # gui features
     show_expanded: bpy.props.BoolProperty(default=True)
+    show_sec_targets: bpy.props.BoolProperty(name='Show targets', default=True)
+    color_tag: bpy.props.EnumProperty(name='Colour tag', items=g_vars.COLOR_TAGS, default='COLORSET_04_VEC',
+                                      description='Colour tag shown in the route title (e.g. match your controller tape)')
+    show_sec_signal: bpy.props.BoolProperty(name='Show signal', default=True)
+    show_sec_values: bpy.props.BoolProperty(name='Show values', default=True)
+    show_sec_processing: bpy.props.BoolProperty(name='Show processing', default=False)
 
 
 class AddonPreferences(AddonPreferences):
@@ -358,6 +350,7 @@ class AddonPreferences(AddonPreferences):
         row2.alert = context.window_manager.addroutes_midi_out_alert
         row1.prop(context.window_manager, "addroutes_sys_midi_in_enum", text="System In")
         row2.prop(context.window_manager, "addroutes_sys_midi_out_enum", text="System Out")
+        ui.draw_midi_status(box, context)
         box.operator("addroutes.refresh_devices", text='Refresh Devices List')
 
         box = layout.box()

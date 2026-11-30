@@ -20,13 +20,12 @@
 
 
 import bpy
+import traceback
 from bpy.utils import register_class, unregister_class
 from bpy.app.handlers import persistent
 from bpy_extras.io_utils import ImportHelper
 
-import rtmidi
-from rtmidi.midiutil import open_midiinput
-from rtmidi.midiutil import open_midioutput
+from .midi_backend import open_midiinput, open_midioutput
 
 import platform
 
@@ -52,7 +51,7 @@ def update_midi_in(self, context):
     if g_vars.midi_update_inh:
         return
 
-    prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+    prefs = g_vars.get_prefs()
     bcw = bpy.context.window_manager
     if bcw.addroutes_midi_settings == 'Project':
         bcw.addroutes_midi_in_device = bcw.addroutes_midi_in_enum
@@ -64,8 +63,10 @@ def update_midi_in(self, context):
         midi_in_pt = midiin_dev
         set_midiin(None, None)
         bcw.addroutes_midi_in_alert = False
-    except:
+    except Exception:
         bcw.addroutes_midi_in_alert = True
+        g_vars.midi_error = traceback.format_exc()
+        print("AddRoutes: could not open MIDI input port:\n" + g_vars.midi_error)
 
 
 def update_midi_out(self, context):
@@ -74,7 +75,7 @@ def update_midi_out(self, context):
     if g_vars.midi_update_inh:
         return
 
-    prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+    prefs = g_vars.get_prefs()
     bcw = bpy.context.window_manager
     if bcw.addroutes_midi_settings == 'Project':
         bcw.addroutes_midi_out_device = bcw.addroutes_midi_out_enum
@@ -86,8 +87,10 @@ def update_midi_out(self, context):
         midi_out_pt = midiout_dev
         set_midiout(None, None)
         bcw.addroutes_midi_out_alert = False
-    except:
+    except Exception:
         bcw.addroutes_midi_out_alert = True
+        g_vars.midi_error = traceback.format_exc()
+        print("AddRoutes: could not open MIDI output port:\n" + g_vars.midi_error)
 
 
 def set_midiin(self, context):
@@ -97,7 +100,7 @@ def set_midiin(self, context):
     if g_vars.midiin.is_port_open():
         g_vars.midiin.close_port()
         g_vars.midiin.delete()
-        g_vars.midiin = rtmidi.MidiIn()
+        g_vars.midiin = g_vars.new_midi_in()
     if port != "None":
         if port != "Virtual Port":
             g_vars.midiin, portname = open_midiinput(port=port, interactive=False, client_name="Blender In")
@@ -114,7 +117,7 @@ def set_midiout(self, context):
     if g_vars.midiout.is_port_open():
         g_vars.midiout.close_port()
         g_vars.midiout.delete()
-        g_vars.midiout = rtmidi.MidiOut()
+        g_vars.midiout = g_vars.new_midi_out()
     if port != "None":
         if port != "Virtual Port":
             g_vars.midiout, portname = open_midioutput(port=port, interactive=False, client_name="Blender Out")
@@ -126,7 +129,7 @@ def set_midiout(self, context):
 def refresh_devices(self, context):
     global midi_in_list, midi_out_list, midi_in_sys_list, midi_out_sys_list
     bcw = bpy.context.window_manager
-    prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+    prefs = g_vars.get_prefs()
 
     # for input
     m_in_ports = g_vars.midiin.get_ports()
@@ -198,7 +201,7 @@ class AddRoutes_RefreshDevices(bpy.types.Operator):
 
     def execute(self, context):
         bcw = bpy.context.window_manager
-        prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+        prefs = g_vars.get_prefs()
         refresh_devices(self, context)
         g_vars.midi_update_inh = True
         try:

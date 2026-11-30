@@ -97,6 +97,101 @@ def post_expr(PROP, IN, bl_item):
     return out
 
 
+HSV_MODES = ('hsv_h', 'hsv_s', 'hsv_v')
+
+
+def apply_hsv(current, mode, x):
+    """New RGB(A) list when one HSV component of `current` is driven by x (0..1).
+
+    Hue mode gives colour immediately: a white/black light (saturation or value 0)
+    is lifted to full saturation/brightness so turning the knob shows a colour."""
+    import colorsys
+    x = max(0.0, min(1.0, float(x)))
+    rgb = list(current)
+    h, s, v = colorsys.rgb_to_hsv(rgb[0], rgb[1], rgb[2])
+    if mode == 'hsv_h':
+        h = x
+        if s < 0.001:
+            s = 1.0
+        if v < 0.001:
+            v = 1.0
+    elif mode == 'hsv_s':
+        s = x
+    elif mode == 'hsv_v':
+        v = x
+    rgb[0:3] = colorsys.hsv_to_rgb(h, s, v)
+    return rgb
+
+
+def eval_mode_update(self, context):
+    """Switching to a colour (HSV) mode: the incoming value should span 0..1."""
+    if self.eval_mode in HSV_MODES:
+        if self.rescale_mode == 'Direct':
+            self.rescale_mode = 'Auto'
+        self.rescale_blender_low = 0.0
+        self.rescale_blender_high = 1.0
+    generate_dict(self, context)
+
+
+def split_data_path(path):
+    """Split a data path into (owner path, last name, is_custom_property).
+
+    'lv.hue' -> ('lv', 'hue', False)
+    'modifiers["Wave.001"].height' -> ('modifiers["Wave.001"]', 'height', False)
+    '["hue"]' -> ('', 'hue', True);  'modifiers["GN"]["Socket_2"]' -> ('modifiers["GN"]', 'Socket_2', True)
+    """
+    path = path.strip()
+    if len(path) > 4 and path[-1] == ']' and path[-2] in '"\'':
+        q = path[-2]
+        start = path.rfind('[' + q)
+        if start >= 0:
+            return path[:start].rstrip('.'), path[start + 2:-2], True
+    depth, quote = 0, None
+    for pos in range(len(path) - 1, -1, -1):
+        ch = path[pos]
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in '"\'':
+            quote = ch
+        elif ch == ']':
+            depth += 1
+        elif ch == '[':
+            depth -= 1
+        elif ch == '.' and depth == 0:
+            return path[:pos], path[pos + 1:], False
+    return '', path, False
+
+
+class IDPropRef:
+    """Lets routes read/write a custom property (owner["key"]) like a normal attribute."""
+    __slots__ = ('_owner', '_key')
+
+    def __init__(self, owner, key):
+        object.__setattr__(self, '_owner', owner)
+        object.__setattr__(self, '_key', key)
+
+    def __getattr__(self, name):
+        if name == object.__getattribute__(self, '_key'):
+            return self._owner[name]
+        return getattr(self._owner, name)
+
+    def __setattr__(self, name, value):
+        if name == self._key:
+            self._owner[name] = value
+            idd = getattr(self._owner, 'id_data', None)
+            if idd is not None:
+                idd.update_tag()   # drivers that read custom properties need the nudge
+        else:
+            setattr(self._owner, name, value)
+
+    def keyframe_insert(self, data_path, **kw):
+        return self._owner.keyframe_insert(data_path='["%s"]' % self._key, **kw)
+
+    def __repr__(self):
+        return '%r["%s"]' % (self._owner, self._key)
+
+
 def parse_route(item, k=0):
     # FUNCTIONS
     # for general case
@@ -119,24 +214,25 @@ def parse_route(item, k=0):
                 name = item.name_var.replace('VAR', str(val))
                 id = eval('bpy.data.' + item.id_type + '["' + name + '"]')
         else:
-            id = item.id[item.id_type]
+            id = getattr(item.id, item.id_type)
 
         # Replace VAR in data-path
         dp = item.data_path
         if item.is_multi and (item.VAR_use == 'dp'):
             dp = dp.replace('VAR', str(val))
 
-        # getting a ref
-        dp_split = dp.split('.')
-        if len(dp_split) > 1:
-            ref = eval(repr(id) + '.' + '.'.join(dp_split[0:-1]))
-        else:
-            ref = id
-
-        prop = dp_split[-1]
-
-        # setting item array and size
-        if hasattr(ref.bl_rna.properties[prop], 'is_array'):
+        # getting a ref (custom properties like ["hue"] get a small proxy, see IDPropRef)
+        owner_path, prop, is_item = split_data_path(dp)
+        ref = id.path_resolve(owner_path) if owner_path else id
+        if is_item:
+            ref = IDPropRef(ref, prop)
+            current = getattr(ref, prop)
+            try:
+                item.len = len(current) if not isinstance(current, str) else 0
+            except TypeError:
+                item.len = 0
+            item.is_array = item.len > 0
+        elif hasattr(ref.bl_rna.properties[prop], 'is_array'):
             item.is_array = ref.bl_rna.properties[prop].is_array
             item.len = ref.bl_rna.properties[prop].array_length
         else:
@@ -155,9 +251,11 @@ def parse_route(item, k=0):
         except:
             pass
 
+        if is_item:
+            item.is_angle = False
 
         # for enum
-        if ref.bl_rna.properties[prop].type == 'ENUM':
+        if not is_item and ref.bl_rna.properties[prop].type == 'ENUM':
             #l = []
             #for item in ref.bl_rna.properties[prop].enum_items:
             #    l.append(item.identifier)
@@ -170,7 +268,7 @@ def parse_route(item, k=0):
 
         # for angles
         #if hasattr(ref.bl_rna.properties[prop], 'unit'):
-        if ref.bl_rna.properties[prop].unit == 'ROTATION':
+        if not is_item and ref.bl_rna.properties[prop].unit == 'ROTATION':
             item.is_angle = True
         else:
             item.is_angle = False
@@ -201,6 +299,8 @@ def parse_route(item, k=0):
         post_func = post_div
     elif item.eval_mode == 'expr':
         post_func = post_expr
+    elif item.eval_mode in HSV_MODES:
+        post_func = post_set
 
 
     # options for keyframe insertion
@@ -209,8 +309,8 @@ def parse_route(item, k=0):
         ks_options.add('INSERTKEY_NEEDED')
     if item.kf_visual:
         ks_options.add('INSERTKEY_VISUAL')
-    if item.kf_rgb:
-        ks_options.add('INSERTKEY_XYZ_TO_RGB')
+    # 'INSERTKEY_XYZ_TO_RGB' no longer exists in recent Blender (colour mode is a
+    # per-F-curve setting now); kf_rgb is kept so old projects still load.
     if item.kf_replace:
         ks_options.add('INSERTKEY_REPLACE')
     if item.kf_available:
@@ -219,7 +319,7 @@ def parse_route(item, k=0):
         ks_options.add('INSERTKEY_CYCLE_AWARE')
 
 
-    if item.kf_group is not '':
+    if item.kf_group != '':
         ks_params = {'options': ks_options, 'group': item.kf_group}
     else:
         ks_params = {'options': ks_options}
@@ -251,7 +351,7 @@ def encode(chan, cont_type):
 
 def yield_all_routes():
     n = 0
-    prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+    prefs = g_vars.get_prefs()
 
     len1 = len(bpy.context.scene.MOM_Items)
     len2 = len(prefs.AddR_System_Routes)
@@ -330,7 +430,9 @@ def generate_dict(self, context):
         midi, lenx, quant = encode(chan, cont)
 
         # add an option for treating velocity later
-        num = item['cont_type']
+        # Blender 5.0+: dict-style access to a property that was never explicitly set
+        # raises KeyError (it used to return the default). Index 0 is the enum default.
+        num = item.get('cont_type', 0)
         option = g_vars.Cont_types[num][2]
 
         # set filter flag to various events
@@ -565,7 +667,7 @@ g_vars.ID_types = [
                     ('lattices', 'Lattice', 'Lattice', 'LATTICE_DATA', 10),
                     ('libraries', 'Library', 'Library', 'LIBRARY_DATA_DIRECT', 11),
                     ('lights', 'Light', 'Light', 'LIGHT_DATA', 12),
-                    ('lightprobes', 'LightProbe', 'LightProbe', 'LIGHTPROBE_CUBEMAP', 13),
+                    ('lightprobes', 'LightProbe', 'LightProbe', 'LIGHTPROBE_SPHERE', 13),
                     ('linestyles', 'Line Style', 'Line Style', 'LINE_DATA', 14),
                     ('masks', 'Mask', 'Mask', 'MOD_MASK', 15),
                     ('materials', 'Material', 'Material', 'MATERIAL_DATA', 16),
@@ -588,6 +690,24 @@ g_vars.ID_types = [
                     ('workspaces', 'Workspace', 'Workspace', 'WORKSPACE', 32),
                     ('worlds', 'World', 'World', 'WORLD_DATA', 33)
             ]
+
+
+class AddRoutes_Extra_Target_PG(bpy.types.PropertyGroup):
+    """One more property driven by the same incoming value, with its own range."""
+    enabled: bpy.props.BoolProperty(name='Enabled', default=True)
+    id_type: bpy.props.EnumProperty(items=g_vars.ID_types, name='ID-Block', default='objects')
+    id: bpy.props.PointerProperty(name='ID', type=AddRoutes_ID_PG)
+    data_path: bpy.props.StringProperty(
+        name='Property path',
+        description='e.g. lv.saturation, location, ["my_prop"] or modifiers["Wave"].height')
+    index: bpy.props.IntProperty(
+        name='Index', default=-1, min=-1,
+        description='Array element (0 = X/R, 1 = Y/G, 2 = Z/B). -1 = not an array')
+    low: bpy.props.FloatProperty(name='Low', default=0.0,
+                                 description='Value when the control is at its minimum')
+    high: bpy.props.FloatProperty(name='High', default=1.0,
+                                  description='Value when the control is at its maximum')
+    alert: bpy.props.BoolProperty()
 
 
 class MOM_Items_PG(bpy.types.PropertyGroup):
@@ -629,6 +749,16 @@ class MOM_Items_PG(bpy.types.PropertyGroup):
                 )
     id: bpy.props.PointerProperty(name='ID', type=AddRoutes_ID_PG, update=generate_dict)
     data_path: bpy.props.StringProperty(name="Data Path", update=generate_dict)
+    extra_targets: bpy.props.CollectionProperty(type=AddRoutes_Extra_Target_PG)
+    show_sec_targets: bpy.props.BoolProperty(name='Show targets', default=True)
+    color_tag: bpy.props.EnumProperty(name='Colour tag', items=g_vars.COLOR_TAGS, default='COLORSET_04_VEC',
+                                      description='Colour tag shown in the route title (e.g. match your controller tape)')
+    show_sec_signal: bpy.props.BoolProperty(name='Show signal', default=True)
+    show_sec_values: bpy.props.BoolProperty(name='Show values', default=True)
+    show_sec_processing: bpy.props.BoolProperty(name='Show processing', default=False)
+    extra_ignore_zero: bpy.props.BoolProperty(
+        name='Ignore release (value 0)',
+        description='Extra targets keep their values when the control sends 0 (button released)')
     array: bpy.props.IntProperty(name="Index", min=0, update=generate_dict)
     is_array: bpy.props.BoolProperty(name='Is Array')
     len: bpy.props.IntProperty()
@@ -664,9 +794,12 @@ class MOM_Items_PG(bpy.types.PropertyGroup):
                     #('subtract', 'subtract', 'subtract', '', 2),
                     #('multiply', 'multiply', 'multiply', '', 3),
                     #('divide', 'divide', 'divide', '', 4),
-                    ('expr', 'Expression', 'expression', '', 5)
+                    ('expr', 'Expression', 'expression', '', 5),
+                    ('hsv_h', 'Color: Hue', 'Set the colour hue (HSV) of a colour property such as a light colour. Keeps saturation and brightness', '', 6),
+                    ('hsv_s', 'Color: Saturation', 'Set the colour saturation (HSV). Keeps hue and brightness', '', 7),
+                    ('hsv_v', 'Color: Brightness', 'Set the colour brightness (HSV value). Keeps hue and saturation', '', 8)
                 ],
-        update=generate_dict)
+        update=eval_mode_update)
     eval_expr: bpy.props.StringProperty(name="Evaluate",
                                         description='IN = incoming value (processed)\nPROP = current Blender value',
                                         default='IN',
@@ -762,6 +895,7 @@ class AddRoutes_GetCTX(bpy.types.Operator):
 cls = ( MOM_categories_PG,
         AddRoutes_GetCTX,
         AddRoutes_ID_PG,
+        AddRoutes_Extra_Target_PG,
         MOM_Items_PG
         )
 

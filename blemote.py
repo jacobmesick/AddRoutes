@@ -33,7 +33,7 @@ from .load_save import save_settings
 
 
 def actua_bl():
-    prefs = bpy.context.preferences.addons['AddRoutes'].preferences
+    prefs = g_vars.get_prefs()
     in_len = len(g_vars.blemote_fb)
 
     if in_len > prefs.overflow:
